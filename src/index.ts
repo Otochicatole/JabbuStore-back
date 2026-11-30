@@ -34,6 +34,10 @@ dotenv.config();
 
 const app = express();
 const httpServer = createServer(app);
+// Keep-alive por encima de timeouts típicos de reverse proxy / Undici (5s default provoca race conditions)
+httpServer.keepAliveTimeout = 65_000;
+httpServer.headersTimeout = 66_000;
+httpServer.requestTimeout = 120_000;
 const PORT = process.env.PORT || 3001;
 
 if (process.env.NODE_ENV === 'production' && !process.env.SESSION_SECRET) {

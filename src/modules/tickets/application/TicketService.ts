@@ -2,6 +2,7 @@ import { prisma } from '../../../shared/infrastructure/PrismaClient';
 import { randomUUID } from 'node:crypto';
 import { PrismaNotificationRepository } from '../../notifications/infrastructure/PrismaNotificationRepository';
 import { CreateOrUpdateNotificationUseCase } from '../../notifications/application/NotificationUseCases';
+import { WebhookService } from '../../orders/application/WebhookService';
 
 export interface TicketActor {
   id: string;
@@ -129,6 +130,26 @@ export class TicketService {
       }
     } catch (err) {
       console.error('[TicketService.create] Error creating database notification:', err);
+    }
+
+    if (!isActorAdmin) {
+      WebhookService.dispatchBackground({
+        event: 'ticket.created',
+        summary: `**${result.user?.name || 'Cliente'}** abrió el ticket **${input.subject}** (\`#${result.id.slice(0, 8)}\`).`,
+        fields: [
+          { name: 'Ticket', value: `#${result.id.slice(0, 8)}`, inline: true },
+          { name: 'Usuario', value: result.user?.name || result.userId, inline: true },
+          { name: 'Asunto', value: input.subject, inline: false },
+        ],
+        adminPath: `/admin/panel/tickets?ticket=${result.id}`,
+        data: {
+          ticketId: result.id,
+          orderId: input.orderId,
+          userId: result.userId,
+          userName: result.user?.name || null,
+          subject: input.subject,
+        },
+      });
     }
 
     return result;
@@ -308,6 +329,23 @@ export class TicketService {
           }),
           type: 'TICKET_MESSAGE',
           link: `/admin/panel/tickets?ticket=${ticket.id}`,
+        });
+
+        WebhookService.dispatchBackground({
+          event: 'ticket.message_added',
+          summary: `**${senderName}** envió un mensaje en el ticket \`#${ticket.id.slice(0, 8)}\`: *${input.body.slice(0, 140)}*`,
+          fields: [
+            { name: 'Ticket', value: `#${ticket.id.slice(0, 8)}`, inline: true },
+            { name: 'Remitente', value: senderName, inline: true },
+          ],
+          adminPath: `/admin/panel/tickets?ticket=${ticket.id}`,
+          data: {
+            ticketId: ticket.id,
+            senderId: actor.id,
+            senderName,
+            senderRole: actor.role,
+            preview: input.body.slice(0, 200),
+          },
         });
       }
     } catch (err) {

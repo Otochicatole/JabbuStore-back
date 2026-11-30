@@ -2,6 +2,7 @@ import { prisma } from "../../../shared/infrastructure/PrismaClient";
 import { MarketCatalogService } from "../../market/application/MarketCatalogService";
 import { PrismaNotificationRepository } from "../../notifications/infrastructure/PrismaNotificationRepository";
 import { CreateOrUpdateNotificationUseCase } from "../../notifications/application/NotificationUseCases";
+import { WebhookService } from "../../orders/application/WebhookService";
 import type {
   CreateParticipationDrawInput,
   EligibleUser,
@@ -423,6 +424,28 @@ export class DrawParticipationDrawUseCase {
         notificationErr,
       );
     }
+
+    const leadWinner = prizeWinners[0];
+    WebhookService.dispatchBackground({
+      event: "draw.completed",
+      summary: `Sorteo por participaciones **${draw.name}** finalizado (${prizeWinners.length} premio(s)).`,
+      fields: [
+        { name: "Sorteo", value: draw.name, inline: true },
+        { name: "Premios", value: String(prizeWinners.length), inline: true },
+        { name: "Primer Premio", value: leadWinner?.prizeName || "-", inline: true },
+      ],
+      adminPath: `/admin/panel/participation-draws`,
+      data: {
+        drawId: draw.id,
+        drawName: draw.name,
+        winners: prizeWinners.map((w) => ({
+          prizeId: w.prizeId,
+          prizeName: w.prizeName,
+          winnerId: w.winnerId,
+          isBot: w.isBot,
+        })),
+      },
+    });
 
     return finished;
   }

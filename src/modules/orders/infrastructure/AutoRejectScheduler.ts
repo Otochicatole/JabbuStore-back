@@ -5,6 +5,7 @@ import { CreateOrUpdateNotificationUseCase } from "../../notifications/applicati
 import { PrismaNotificationRepository } from "../../notifications/infrastructure/PrismaNotificationRepository";
 import { CancelQuoteUseCase } from "../../quotes/application/QuoteUseCases";
 import { UpdateOrderStatusUseCase } from "../application/OrderUseCases";
+import { WebhookService } from "../application/WebhookService";
 import { OrderStatus, OrderType } from "../domain/Order";
 import { PrismaOrderRepository } from "./PrismaOrderRepository";
 
@@ -91,6 +92,20 @@ export async function checkExpiredOperations(
         });
 
         rejectedOrders += 1;
+        WebhookService.dispatchBackground({
+          event: "order.auto_rejected",
+          summary: `La orden \`#${order.id.slice(0, 8)}\` fue rechazada automáticamente tras superar **${days} día(s)**.`,
+          fields: [
+            { name: "Orden", value: `#${order.id.slice(0, 8)}`, inline: true },
+            { name: "Plazo", value: `${days} día(s)`, inline: true },
+          ],
+          adminPath: `/admin/panel/orders/purchase?id=${order.id}`,
+          data: {
+            id: order.id,
+            days,
+            autoRejectedAt: nowDate.toISOString(),
+          },
+        });
       } catch (err) {
         console.error(`[AutoRejectScheduler] Error rejecting order ${order.id}:`, err);
       }
@@ -130,6 +145,20 @@ export async function checkExpiredOperations(
         });
 
         rejectedQuotes += 1;
+        WebhookService.dispatchBackground({
+          event: "quote.auto_rejected",
+          summary: `La cotización \`#${quote.id.slice(0, 8)}\` venció tras **${days} día(s)** y fue cancelada automáticamente.`,
+          fields: [
+            { name: "Cotización", value: `#${quote.id.slice(0, 8)}`, inline: true },
+            { name: "Plazo", value: `${days} día(s)`, inline: true },
+          ],
+          adminPath: "/admin/panel/quotes",
+          data: {
+            quoteId: quote.id,
+            userId: quote.userId,
+            days,
+          },
+        });
       } catch (err) {
         console.error(`[AutoRejectScheduler] Error rejecting quote ${quote.id}:`, err);
       }

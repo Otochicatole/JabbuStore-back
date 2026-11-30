@@ -2,6 +2,7 @@ import { prisma } from "../../../shared/infrastructure/PrismaClient";
 import { QuoteStatus } from "@prisma/client";
 import { PrismaNotificationRepository } from "../../notifications/infrastructure/PrismaNotificationRepository";
 import { CreateOrUpdateNotificationUseCase } from "../../notifications/application/NotificationUseCases";
+import { WebhookService } from "../../orders/application/WebhookService";
 
 export class CreateQuoteUseCase {
   async execute(userId: string, assetIds: string[]): Promise<any> {
@@ -87,13 +88,15 @@ export class CreateQuoteUseCase {
     });
 
     // Send persistent notification to admin
+    let requesterName = "Steam User";
     try {
       const user = await prisma.user.findUnique({ where: { id: userId } });
+      requesterName = user?.name || requesterName;
       const notificationRepository = new PrismaNotificationRepository();
       const notificationUseCase = new CreateOrUpdateNotificationUseCase(notificationRepository);
       await notificationUseCase.execute({
         title: "notifications.newQuote.title",
-        content: JSON.stringify({ key: "notifications.newQuote.content", params: { userName: user?.name || "Steam User", itemCount: quote.items.length } }),
+        content: JSON.stringify({ key: "notifications.newQuote.content", params: { userName: requesterName, itemCount: quote.items.length } }),
         type: "ORDER_STATUS",
         link: "/admin/panel/quotes",
         userId: null,
@@ -102,6 +105,24 @@ export class CreateQuoteUseCase {
     } catch (err) {
       console.error("[CreateQuoteUseCase] Error sending admin notification:", err);
     }
+
+    WebhookService.dispatchBackground({
+      event: "quote.created",
+      summary: `**${requesterName}** solicitó cotización para **${quote.items.length} ítems** (\`#${quote.id.slice(0, 8)}\`).`,
+      fields: [
+        { name: "Cotización", value: `#${quote.id.slice(0, 8)}`, inline: true },
+        { name: "Usuario", value: requesterName, inline: true },
+        { name: "Ítems", value: String(quote.items.length), inline: true },
+      ],
+      adminPath: "/admin/panel/quotes",
+      data: {
+        quoteId: quote.id,
+        userId,
+        userName: requesterName,
+        itemsCount: quote.items.length,
+        status: quote.status,
+      },
+    });
 
     return quote;
   }
@@ -266,6 +287,24 @@ export class AdminQuoteItemsUseCase {
     } catch (err) {
       console.error("[AdminQuoteItemsUseCase] Error sending notification:", err);
     }
+
+    const totalQuotedUsd = updatedQuote.items.reduce((acc: number, item: any) => acc + Number(item.price || 0), 0);
+    WebhookService.dispatchBackground({
+      event: "quote.answered",
+      summary: `Cotización \`#${quoteId.slice(0, 8)}\` respondida con un total de **$${totalQuotedUsd.toFixed(2)} USD**.`,
+      fields: [
+        { name: "Cotización", value: `#${quoteId.slice(0, 8)}`, inline: true },
+        { name: "Total Cotizado", value: `$${totalQuotedUsd.toFixed(2)} USD`, inline: true },
+        { name: "Cliente", value: updatedQuote.user?.name || updatedQuote.userId, inline: true },
+      ],
+      adminPath: "/admin/panel/quotes",
+      data: {
+        quoteId,
+        userId: updatedQuote.userId,
+        totalQuotedUsd,
+        status: updatedQuote.status,
+      },
+    });
 
     return updatedQuote;
   }

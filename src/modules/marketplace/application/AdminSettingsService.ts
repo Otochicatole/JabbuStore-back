@@ -26,7 +26,21 @@ function isPrivateIp(address: string) {
   );
 }
 
-async function normalizeWebhookUrl(webhookUrl: string | null | undefined) {
+async function lookupWithTimeout(hostname: string, timeoutMs = 4000) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      dns.lookup(hostname, { all: true }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('DNS lookup timeout al validar la URL del webhook.')), timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+export async function normalizeWebhookUrl(webhookUrl: string | null | undefined) {
   const raw = webhookUrl?.trim();
   if (!raw) return null;
 
@@ -49,7 +63,7 @@ async function normalizeWebhookUrl(webhookUrl: string | null | undefined) {
   const literalIp = net.isIP(hostname) ? [hostname] : [];
   const resolvedIps = literalIp.length
     ? literalIp
-    : (await dns.lookup(hostname, { all: true })).map((entry) => entry.address);
+    : (await lookupWithTimeout(hostname)).map((entry) => entry.address);
 
   if (resolvedIps.length === 0 || resolvedIps.some(isPrivateIp)) {
     throw new Error('El webhook no puede apuntar a redes privadas o reservadas.');

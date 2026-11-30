@@ -1,5 +1,6 @@
 import { PrismaNotificationRepository } from "../../notifications/infrastructure/PrismaNotificationRepository";
 import { CreateOrUpdateNotificationUseCase } from "../../notifications/application/NotificationUseCases";
+import { WebhookService } from "../../orders/application/WebhookService";
 import type { Review } from "../domain/Review";
 
 export type ReviewEventName = "ReviewSubmitted" | "ReviewApproved" | "ReviewRejected";
@@ -48,6 +49,24 @@ export function createReviewEventDispatcher() {
       link: "/admin/panel/reviews?status=PENDING",
       userId: null,
       adminId: null,
+    });
+
+    WebhookService.dispatchBackground({
+      event: "review.created",
+      summary: `**${review.user?.name || "Usuario"}** publicó una nueva reseña pendiente de revisión.`,
+      fields: [
+        { name: "Autor", value: review.user?.name || review.userId, inline: true },
+        { name: "Origen", value: String(review.source), inline: true },
+        ...(review.body ? [{ name: "Mensaje", value: review.body.slice(0, 300), inline: false }] : []),
+      ],
+      adminPath: "/admin/panel/reviews?status=PENDING",
+      data: {
+        reviewId: review.id,
+        userId: review.userId,
+        userName: review.user?.name || null,
+        source: review.source,
+        body: review.body,
+      },
     });
   });
 

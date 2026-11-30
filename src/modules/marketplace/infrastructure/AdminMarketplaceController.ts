@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { AdminSettingsService } from '../application/AdminSettingsService';
+import { AdminSettingsService, normalizeWebhookUrl } from '../application/AdminSettingsService';
 import { BotService } from '../application/BotService';
 import { PurchaseService } from '../application/PurchaseService';
 import { TradeService } from '../application/TradeService';
@@ -11,6 +11,12 @@ import { AdminSecureConfigService } from '../application/AdminSecureConfigServic
 import { autoSyncService } from '../../market/application/AutoSyncService';
 import { SendGridService } from '../../../shared/infrastructure/SendGridService';
 import { checkExpiredOperations } from '../../orders/infrastructure/AutoRejectScheduler';
+import {
+  WebhookService,
+  WEBHOOK_EVENT_CATALOG,
+  detectWebhookFormat,
+  WebhookEventKey,
+} from '../../orders/application/WebhookService';
 
 const syncStoreItemsUseCase = new SyncStoreItemsUseCase(new PrismaStoreRepository());
 let botInventorySyncRunning = false;
@@ -82,7 +88,60 @@ export class AdminMarketplaceController {
       const settings = await AdminSettingsService.updateWebhookUrl(webhookUrl);
       res.json(settings);
     } catch (err: any) {
-      res.status(500).json({ error: err.message });
+      const msg = err?.message || 'Error guardando webhook URL.';
+      const isValidation =
+        msg.includes('Webhook') ||
+        msg.includes('HTTPS') ||
+        msg.includes('localhost') ||
+        msg.includes('redes privadas') ||
+        msg.includes('DNS');
+      res.status(isValidation ? 400 : 500).json({ error: msg });
+    }
+  }
+
+  static async getWebhookCatalog(_req: Request, res: Response) {
+    try {
+      const settings = await AdminSettingsService.getSettings();
+      const configuredUrl = settings?.webhookUrl || null;
+      res.json({
+        catalog: WEBHOOK_EVENT_CATALOG,
+        configuredUrl: Boolean(configuredUrl),
+        detectedFormat: detectWebhookFormat(configuredUrl),
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Error cargando catálogo de webhooks.' });
+    }
+  }
+
+  static async getWebhookLogs(_req: Request, res: Response) {
+    try {
+      res.json({ logs: WebhookService.getDeliveryLogs() });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Error cargando historial de webhooks.' });
+    }
+  }
+
+  static async simulateWebhook(req: Request, res: Response) {
+    try {
+      const { event, webhookUrl } = req.body || {};
+      const validEvent = WEBHOOK_EVENT_CATALOG.some((item) => item.key === event);
+      if (!validEvent) {
+        return res.status(400).json({ error: `Evento de webhook inválido: ${String(event || '')}` });
+      }
+
+      let overrideUrl: string | null = null;
+      if (typeof webhookUrl === 'string' && webhookUrl.trim()) {
+        try {
+          overrideUrl = await normalizeWebhookUrl(webhookUrl);
+        } catch (validationErr: any) {
+          return res.status(400).json({ error: validationErr?.message || 'Webhook URL inválida.' });
+        }
+      }
+
+      const result = await WebhookService.simulateEvent(event as WebhookEventKey, overrideUrl);
+      return res.json(result);
+    } catch (err: any) {
+      return res.status(500).json({ error: err?.message || 'Error simulando notificación webhook.' });
     }
   }
 

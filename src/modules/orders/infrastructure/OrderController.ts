@@ -9,6 +9,7 @@ import {
   findOpenSellOrderForAsset,
 } from "../application/OrderUseCases";
 import { OrderStatus, OrderType } from "../domain/Order";
+import { WebhookService } from "../application/WebhookService";
 import { CreateOrUpdateNotificationUseCase } from "../../notifications/application/NotificationUseCases";
 import { PrismaNotificationRepository } from "../../notifications/infrastructure/PrismaNotificationRepository";
 import { MercadoPagoService } from "../../../shared/infrastructure/MercadoPagoService";
@@ -236,6 +237,30 @@ export class OrderController {
     } catch (notifyErr) {
       console.error("[Payment Confirm] Error sending admin payment notification:", notifyErr);
     }
+
+    WebhookService.dispatchBackground({
+      event: "order.payment_confirmed",
+      summary: `Pago confirmado por **$${Number(order.totalPrice).toFixed(2)} USD** vía **${provider}** (orden \`#${order.id.slice(0, 8)}\`).`,
+      fields: [
+        { name: "Orden", value: `#${order.id.slice(0, 8)}`, inline: true },
+        { name: "Proveedor", value: provider, inline: true },
+        { name: "Total", value: `$${Number(order.totalPrice).toFixed(2)} USD`, inline: true },
+        { name: "Estado", value: "TRADE_PENDING", inline: true },
+      ],
+      adminPath: isRaffleOrder
+        ? `/admin/panel/raffle-purchases/${String(currentMetadata.raffleId)}/${order.id}`
+        : `/admin/panel/orders/purchase?id=${order.id}`,
+      data: {
+        id: order.id,
+        userId: order.userId,
+        provider,
+        paymentId: String(paymentId),
+        paidAmount: paidAmount ?? order.totalPrice,
+        currency: finalExpectedCurrency,
+        status: "TRADE_PENDING",
+        isRaffleOrder,
+      },
+    });
 
     return { updated: true };
   }
@@ -538,6 +563,25 @@ export class OrderController {
         include: { items: true },
       });
 
+      WebhookService.dispatchBackground({
+        event: "order.payment_proof_uploaded",
+        summary: `El comprador subió comprobante (\`${proof.fileName}\`) para la orden \`#${id.slice(0, 8)}\` (**$${Number(order.totalPrice).toFixed(2)} USD**).`,
+        fields: [
+          { name: "Orden", value: `#${id.slice(0, 8)}`, inline: true },
+          { name: "Archivo", value: proof.fileName, inline: true },
+          { name: "Total", value: `$${Number(order.totalPrice).toFixed(2)} USD`, inline: true },
+        ],
+        adminPath: `/admin/panel/orders/purchase?id=${id}`,
+        data: {
+          orderId: id,
+          userId: order.userId,
+          proofType: "buyer",
+          fileName: proof.fileName,
+          mimeType: proof.mimeType,
+          totalPrice: order.totalPrice,
+        },
+      });
+
       return res.status(201).json({
         proof: {
           ...proof,
@@ -587,6 +631,25 @@ export class OrderController {
           } as any,
         },
         include: { items: true },
+      });
+
+      WebhookService.dispatchBackground({
+        event: "sell_order.payment_proof_uploaded",
+        summary: `Se subió el comprobante de pago al vendedor (\`${proof.fileName}\`) en la venta \`#${id.slice(0, 8)}\`.`,
+        fields: [
+          { name: "Venta", value: `#${id.slice(0, 8)}`, inline: true },
+          { name: "Archivo", value: proof.fileName, inline: true },
+          { name: "Total", value: `$${Number(order.totalPrice).toFixed(2)} USD`, inline: true },
+        ],
+        adminPath: `/admin/panel/orders/listing?id=${id}`,
+        data: {
+          orderId: id,
+          userId: order.userId,
+          proofType: "admin",
+          fileName: proof.fileName,
+          mimeType: proof.mimeType,
+          totalPrice: order.totalPrice,
+        },
       });
 
       return res.status(201).json({
@@ -790,6 +853,24 @@ export class OrderController {
         "AWAITING_APPROVAL" as any
       );
 
+      WebhookService.dispatchBackground({
+        event: "sell_order.requoted",
+        summary: `Se re-tasó la venta \`#${id.slice(0, 8)}\` de **$${Number(originalPrice).toFixed(2)} USD** a **$${newPrice.toFixed(2)} USD**.`,
+        fields: [
+          { name: "Venta", value: `#${id.slice(0, 8)}`, inline: true },
+          { name: "Anterior", value: `$${Number(originalPrice).toFixed(2)} USD`, inline: true },
+          { name: "Nuevo Precio", value: `$${newPrice.toFixed(2)} USD`, inline: true },
+        ],
+        adminPath: `/admin/panel/orders/listing?id=${id}`,
+        data: {
+          id,
+          userId: order.userId,
+          originalPrice: Number(originalPrice),
+          newPrice,
+          status: "AWAITING_APPROVAL",
+        },
+      });
+
       return res.json(finalOrder);
     } catch (error: any) {
       console.error("[Orders] Error in requote:", error);
@@ -856,6 +937,18 @@ export class OrderController {
         link: `/admin/panel/orders/listing?id=${order.id}`
       });
 
+      WebhookService.dispatchBackground({
+        event: "sell_order.requote_responded",
+        summary: `El cliente **aprobó** la re-tasación de **$${order.totalPrice.toFixed(2)} USD** en \`#${order.id.slice(0, 8)}\`.`,
+        fields: [
+          { name: "Venta", value: `#${order.id.slice(0, 8)}`, inline: true },
+          { name: "Decisión", value: "APROBADA", inline: true },
+          { name: "Precio Final", value: `$${order.totalPrice.toFixed(2)} USD`, inline: true },
+        ],
+        adminPath: `/admin/panel/orders/listing?id=${order.id}`,
+        data: { id: order.id, userId: order.userId, approved: true, finalPrice: order.totalPrice },
+      });
+
       return res.json(updatedOrder);
     } catch (error: any) {
       console.error("[Orders] Error in approveRequote:", error);
@@ -919,6 +1012,17 @@ export class OrderController {
         }),
         type: "ORDER_STATUS",
         link: `/admin/panel/orders/listing?id=${order.id}`
+      });
+
+      WebhookService.dispatchBackground({
+        event: "sell_order.requote_responded",
+        summary: `El cliente **rechazó** la re-tasación en \`#${order.id.slice(0, 8)}\` y canceló la venta.`,
+        fields: [
+          { name: "Venta", value: `#${order.id.slice(0, 8)}`, inline: true },
+          { name: "Decisión", value: "RECHAZADA", inline: true },
+        ],
+        adminPath: `/admin/panel/orders/listing?id=${order.id}`,
+        data: { id: order.id, userId: order.userId, approved: false, finalPrice: order.totalPrice },
       });
 
       return res.json(updatedOrder);

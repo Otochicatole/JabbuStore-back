@@ -21,6 +21,9 @@ router.patch('/settings/user-sell', AdminMarketplaceController.updateUserSellSet
 router.patch('/settings/resell', AdminMarketplaceController.updateResellSettings);
 router.patch('/settings/minimum-sell-price', AdminMarketplaceController.updateMinimumSellPrice);
 router.patch('/settings/webhook-url', AdminMarketplaceController.updateWebhookUrl);
+router.get('/settings/webhook/catalog', AdminMarketplaceController.getWebhookCatalog);
+router.get('/settings/webhook/logs', AdminMarketplaceController.getWebhookLogs);
+router.post('/settings/webhook/simulate', AdminMarketplaceController.simulateWebhook);
 router.patch('/settings/payment-methods', AdminMarketplaceController.updatePaymentMethodSettings);
 router.patch('/settings/currency-conversion', AdminMarketplaceController.updateCurrencyConversionSettings);
 router.patch('/settings/manual-transfer', AdminMarketplaceController.updateManualTransferSettings);

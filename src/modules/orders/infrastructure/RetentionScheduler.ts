@@ -1,6 +1,7 @@
 import { prisma } from "../../../shared/infrastructure/PrismaClient";
 import { PrismaNotificationRepository } from "../../notifications/infrastructure/PrismaNotificationRepository";
 import { CreateOrUpdateNotificationUseCase } from "../../notifications/application/NotificationUseCases";
+import { WebhookService } from "../application/WebhookService";
 
 const RETENTION_DAYS = 7;
 const RETENTION_MS = RETENTION_DAYS * 24 * 60 * 60 * 1000;
@@ -98,6 +99,25 @@ async function checkExpiredRetentions() {
           where: { id: order.id },
           data: {
             metadata: { ...meta, retentionExpiredNotified: true },
+          },
+        });
+
+        WebhookService.dispatchBackground({
+          event: "sell_order.retention_expired",
+          summary: `Finalizó la retención de 7 días de \`#${order.id.slice(0, 8)}\` (**${sellerName}**). Transferir **$${Number(order.totalPrice).toFixed(2)} USD**.`,
+          fields: [
+            { name: "Venta", value: `#${order.id.slice(0, 8)}`, inline: true },
+            { name: "Vendedor", value: sellerName, inline: true },
+            { name: "A Transferir", value: `$${Number(order.totalPrice).toFixed(2)} USD`, inline: true },
+            { name: "Ítem", value: firstItemName, inline: false },
+          ],
+          adminPath: `/admin/panel/orders/listing?id=${order.id}`,
+          data: {
+            id: order.id,
+            userId: order.userId,
+            sellerName,
+            amountUsd: Number(order.totalPrice),
+            itemName: firstItemName,
           },
         });
       }

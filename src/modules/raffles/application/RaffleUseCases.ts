@@ -4,6 +4,7 @@ import { PrismaNotificationRepository } from "../../notifications/infrastructure
 import { CreateOrUpdateNotificationUseCase } from "../../notifications/application/NotificationUseCases";
 import { emitLiveRaffleResult } from "../../tickets/infrastructure/TicketSocket";
 import { MarketCatalogService } from "../../market/application/MarketCatalogService";
+import { WebhookService } from "../../orders/application/WebhookService";
 
 export class CreateRaffleUseCase {
   constructor(private raffleRepository: IRaffleRepository) {}
@@ -352,6 +353,33 @@ export class DrawRaffleUseCase {
     } catch (notificationErr) {
       console.error("[DrawRaffleUseCase] Error sending winner notifications:", notificationErr);
     }
+
+    const firstWinner = winners[0] as any;
+    WebhookService.dispatchBackground({
+      event: "raffle.completed",
+      summary: `Rifa **${raffle.name}** sorteada con **${winners.length} ganador(es)**.`,
+      fields: [
+        { name: "Rifa", value: raffle.name, inline: true },
+        { name: "Ganadores", value: String(winners.length), inline: true },
+        {
+          name: "Ganador Principal",
+          value: firstWinner?.user?.name || firstWinner?.winnerId || "-",
+          inline: true,
+        },
+      ],
+      adminPath: `/admin/panel/raffles`,
+      data: {
+        raffleId: raffle.id,
+        raffleName: raffle.name,
+        winnersCount: winners.length,
+        winners: winners.map((w: any) => ({
+          winnerId: w.winnerId,
+          userName: w.user?.name || null,
+          prizeId: w.prizeId,
+          ticketNumber: w.ticketNumber ?? null,
+        })),
+      },
+    });
 
     return updatedRaffle;
   }
