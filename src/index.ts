@@ -181,6 +181,7 @@ app.get('/', (req, res) => {
 import { startRaffleScheduler } from './modules/raffles/infrastructure/RaffleScheduler';
 import { startParticipationDrawScheduler } from './modules/participation-draws/infrastructure/ParticipationDrawScheduler';
 import { startRetentionScheduler } from './modules/orders/infrastructure/RetentionScheduler';
+import { startAutoRejectScheduler } from './modules/orders/infrastructure/AutoRejectScheduler';
 import { autoSyncService } from './modules/market/application/AutoSyncService';
 
 async function bootstrap() {
@@ -204,6 +205,8 @@ async function bootstrap() {
     startParticipationDrawScheduler();
     // Verificación periódica de retenciones de venta vencidas (7 días)
     startRetentionScheduler();
+    // Verificación periódica de órdenes y cotizaciones vencidas según Reglas
+    startAutoRejectScheduler();
     // Auto sync del catálogo global
     void autoSyncService.start();
   });

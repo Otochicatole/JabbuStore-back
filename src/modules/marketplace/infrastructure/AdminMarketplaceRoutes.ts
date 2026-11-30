@@ -27,6 +27,7 @@ router.patch('/settings/manual-transfer', AdminMarketplaceController.updateManua
 router.patch('/settings/home-stats', AdminMarketplaceController.updateHomeStatsSettings);
 router.patch('/settings/catalog-filters', AdminMarketplaceController.updateCatalogFilters);
 router.patch('/settings/auto-sync', AdminMarketplaceController.updateAutoSyncSettings);
+router.patch('/settings/rules', AdminMarketplaceController.updateAutoRejectRulesSettings);
 router.get('/settings/auto-sync/status', AdminMarketplaceController.getAutoSyncStatus);
 router.post('/settings/auto-sync/run-now', AdminMarketplaceController.runAutoSyncNow);
 router.get('/settings/secrets/status', AdminMarketplaceController.getSecretsStatus);

@@ -10,6 +10,7 @@ import { prisma } from '../../../shared/infrastructure/PrismaClient';
 import { AdminSecureConfigService } from '../application/AdminSecureConfigService';
 import { autoSyncService } from '../../market/application/AutoSyncService';
 import { SendGridService } from '../../../shared/infrastructure/SendGridService';
+import { checkExpiredOperations } from '../../orders/infrastructure/AutoRejectScheduler';
 
 const syncStoreItemsUseCase = new SyncStoreItemsUseCase(new PrismaStoreRepository());
 let botInventorySyncRunning = false;
@@ -381,6 +382,41 @@ export class AdminMarketplaceController {
   static async getAutoSyncStatus(_req: Request, res: Response) {
     try {
       res.json(autoSyncService.status);
+    } catch (err: any) {
+      res.status(500).json({ error: err.message });
+    }
+  }
+
+  static async updateAutoRejectRulesSettings(req: Request, res: Response) {
+    try {
+      const { autoRejectEnabled, autoRejectDays } = req.body;
+
+      if (autoRejectEnabled !== undefined && typeof autoRejectEnabled !== 'boolean') {
+        return res.status(400).json({ error: 'autoRejectEnabled debe ser booleano.' });
+      }
+
+      if (
+        autoRejectDays !== undefined &&
+        (typeof autoRejectDays !== 'number' || !Number.isInteger(autoRejectDays) || autoRejectDays < 1 || autoRejectDays > 365)
+      ) {
+        return res.status(400).json({ error: 'autoRejectDays debe ser un número entero entre 1 y 365.' });
+      }
+
+      const settings = await AdminSettingsService.updateAutoRejectRulesSettings({
+        ...(autoRejectEnabled !== undefined ? { autoRejectEnabled } : {}),
+        ...(autoRejectDays !== undefined ? { autoRejectDays } : {}),
+      });
+
+      if (settings.autoRejectEnabled) {
+        void checkExpiredOperations();
+      }
+
+      res.json({
+        ...settings,
+        resellModifierType: settings.marketModifierType,
+        resellModifierValue: settings.marketModifierValue,
+        resellModifierEnabled: settings.marketModifierEnabled,
+      });
     } catch (err: any) {
       res.status(500).json({ error: err.message });
     }

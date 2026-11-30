@@ -271,6 +271,10 @@ model AdminSettings {
   autoSyncEnabled            Boolean  @default(false)
   autoSyncIntervalMinutes    Int      @default(5)
 
+  // Reglas de rechazo automático por vencimiento
+  autoRejectEnabled          Boolean  @default(false)
+  autoRejectDays             Int      @default(1)
+
   createdAt                  DateTime @default(now())
   updatedAt                  DateTime @updatedAt
 }

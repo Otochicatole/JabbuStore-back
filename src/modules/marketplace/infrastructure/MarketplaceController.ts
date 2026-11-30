@@ -28,6 +28,8 @@ export class MarketplaceController {
         homeStatsAvailableSkins: settings.homeStatsAvailableSkins,
         homeStatsTransactions: settings.homeStatsTransactions,
         homeStatsOnlineSupport: settings.homeStatsOnlineSupport,
+        autoRejectEnabled: settings.autoRejectEnabled,
+        autoRejectDays: settings.autoRejectDays,
       });
     } catch (err: any) {
       res.status(500).json({ error: err.message });

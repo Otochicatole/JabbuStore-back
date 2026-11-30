@@ -227,4 +227,15 @@ export class AdminSettingsService {
       data,
     });
   }
+
+  static async updateAutoRejectRulesSettings(data: {
+    autoRejectEnabled?: boolean;
+    autoRejectDays?: number;
+  }) {
+    const settings = await this.getSettings();
+    return prisma.adminSettings.update({
+      where: { id: settings.id },
+      data,
+    });
+  }
 }
