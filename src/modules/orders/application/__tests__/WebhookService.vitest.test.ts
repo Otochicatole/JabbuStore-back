@@ -156,4 +156,38 @@ describe("WebhookService", () => {
     const lastBody = JSON.parse(String(fetchMock.mock.calls[0]![1].body));
     expect(lastBody.event).toBe("sell_order.retention_started");
   });
+
+  it("suppresses sendOrderNotification inside suppressOrderNotifications scope without affecting calls outside", async () => {
+    (prisma.adminSettings.findFirst as any).mockResolvedValue({
+      webhookUrl: "https://hooks.myserver.com/events",
+    });
+    (prisma.user.findUnique as any).mockResolvedValue({ name: "Otochi" });
+
+    const fetchMock = vi.fn().mockImplementation(() =>
+      Promise.resolve(new Response("ok", { status: 200 })),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const sampleOrder = {
+      id: "ord-sup-1234",
+      userId: "u-1",
+      type: OrderType.BUY,
+      status: OrderStatus.CANCELLED,
+      totalPrice: 50,
+      items: [],
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    } as any;
+
+    await WebhookService.suppressOrderNotifications(async () => {
+      await WebhookService.sendOrderNotification(sampleOrder, "order.status_updated");
+    });
+
+    await new Promise((r) => setTimeout(r, 20));
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    await WebhookService.sendOrderNotification(sampleOrder, "order.status_updated");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });

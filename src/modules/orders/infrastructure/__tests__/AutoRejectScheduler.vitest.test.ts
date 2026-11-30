@@ -64,6 +64,7 @@ vi.mock("../PrismaOrderRepository", () => ({
 
 import { checkExpiredOperations } from "../AutoRejectScheduler";
 import { OrderStatus, OrderType } from "../../domain/Order";
+import { WebhookService } from "../../application/WebhookService";
 
 describe("AutoRejectScheduler", () => {
   beforeEach(() => {
@@ -101,6 +102,13 @@ describe("AutoRejectScheduler", () => {
       { id: "chance-order-1", metadata: { raffleId: "raffle-1", ticketsCount: 2 } },
       { id: "sell-order-1", metadata: { payoutMethod: "bank" } },
     ]);
+
+    mockUpdateOrderStatusExecute
+      .mockResolvedValueOnce({ id: "buy-order-1", type: OrderType.BUY })
+      .mockResolvedValueOnce({ id: "chance-order-1", type: OrderType.BUY })
+      .mockResolvedValueOnce({ id: "sell-order-1", type: OrderType.SELL });
+
+    const webhookSpy = vi.spyOn(WebhookService, "dispatchBackground").mockImplementation(() => {});
 
     mockQuoteFindMany.mockResolvedValue([
       { id: "quote-1", userId: "user-1" },
@@ -166,6 +174,26 @@ describe("AutoRejectScheduler", () => {
     expect(mockCancelQuoteExecute).toHaveBeenCalledWith("quote-1");
     expect(mockCancelQuoteExecute).toHaveBeenCalledWith("quote-2");
     expect(mockNotificationExecute).toHaveBeenCalledTimes(2);
+
+    expect(webhookSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: "order.auto_rejected",
+        adminPath: "/admin/panel/orders/purchase?id=buy-order-1",
+      }),
+    );
+    expect(webhookSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: "order.auto_rejected",
+        adminPath: "/admin/panel/raffle-purchases/raffle-1/chance-order-1",
+      }),
+    );
+    expect(webhookSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        event: "order.auto_rejected",
+        adminPath: "/admin/panel/orders/listing?id=sell-order-1",
+      }),
+    );
+    webhookSpy.mockRestore();
   });
 
   it("continues rejecting remaining items even if one fails", async () => {

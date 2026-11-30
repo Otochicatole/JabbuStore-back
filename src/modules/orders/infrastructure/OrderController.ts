@@ -167,7 +167,21 @@ export class OrderController {
       return { updated: false, reason: "invalid_status" };
     }
 
-    await this.updateOrderStatusUseCase.execute(orderId, OrderStatus.TRADE_PENDING);
+    const updatedOrder = isRaffleOrder
+      ? await this.updateOrderStatusUseCase.execute(orderId, OrderStatus.TRADE_PENDING)
+      : await WebhookService.suppressOrderNotifications(() =>
+          this.updateOrderStatusUseCase.execute(orderId, OrderStatus.TRADE_PENDING),
+        );
+
+    const finalOrderStatus =
+      updatedOrder?.status || (isRaffleOrder ? OrderStatus.COMPLETED : OrderStatus.TRADE_PENDING);
+
+    const providerLabels: Record<ConfirmPaymentOptions["provider"], string> = {
+      mercadopago: "Mercado Pago",
+      paypal: "PayPal",
+      nowpayments: "NOWPayments",
+    };
+    const providerLabel = providerLabels[provider];
 
     try {
       const user = await prisma.user.findUnique({
@@ -176,12 +190,6 @@ export class OrderController {
       });
       const notificationRepository = new PrismaNotificationRepository();
       const notificationUseCase = new CreateOrUpdateNotificationUseCase(notificationRepository);
-      const providerLabels: Record<ConfirmPaymentOptions["provider"], string> = {
-        mercadopago: "Mercado Pago",
-        paypal: "PayPal",
-        nowpayments: "NOWPayments",
-      };
-      const providerLabel = providerLabels[provider];
 
       if (isRaffleOrder) {
         const raffleId = String(currentMetadata.raffleId);
@@ -240,12 +248,12 @@ export class OrderController {
 
     WebhookService.dispatchBackground({
       event: "order.payment_confirmed",
-      summary: `Pago confirmado por **$${Number(order.totalPrice).toFixed(2)} USD** vía **${provider}** (orden \`#${order.id.slice(0, 8)}\`).`,
+      summary: `Pago confirmado por **$${Number(order.totalPrice).toFixed(2)} USD** vía **${providerLabel}** (orden \`#${order.id.slice(0, 8)}\`).`,
       fields: [
         { name: "Orden", value: `#${order.id.slice(0, 8)}`, inline: true },
-        { name: "Proveedor", value: provider, inline: true },
+        { name: "Proveedor", value: providerLabel, inline: true },
         { name: "Total", value: `$${Number(order.totalPrice).toFixed(2)} USD`, inline: true },
-        { name: "Estado", value: "TRADE_PENDING", inline: true },
+        { name: "Estado", value: String(finalOrderStatus), inline: true },
       ],
       adminPath: isRaffleOrder
         ? `/admin/panel/raffle-purchases/${String(currentMetadata.raffleId)}/${order.id}`
@@ -257,7 +265,7 @@ export class OrderController {
         paymentId: String(paymentId),
         paidAmount: paidAmount ?? order.totalPrice,
         currency: finalExpectedCurrency,
-        status: "TRADE_PENDING",
+        status: finalOrderStatus,
         isRaffleOrder,
       },
     });
@@ -322,13 +330,23 @@ export class OrderController {
         };
       }
 
-      const order = await this.createPurchaseOrderUseCase.execute(
-        userId,
-        itemIds,
-        paymentMethod,
-        metadataForOrder,
-        items,
-      );
+      const order = paymentQuote
+        ? await WebhookService.suppressOrderNotifications(() =>
+            this.createPurchaseOrderUseCase.execute(
+              userId,
+              itemIds,
+              paymentMethod,
+              metadataForOrder,
+              items,
+            ),
+          )
+        : await this.createPurchaseOrderUseCase.execute(
+            userId,
+            itemIds,
+            paymentMethod,
+            metadataForOrder,
+            items,
+          );
 
       if (
         paymentQuote &&
@@ -347,6 +365,10 @@ export class OrderController {
         return res.status(400).json({
           error: "El precio cambió desde la cotización. Refrescá el checkout e intentá nuevamente.",
         });
+      }
+
+      if (paymentQuote) {
+        WebhookService.sendOrderNotification(order, "order.created");
       }
 
       // Si el método seleccionado es Mercado Pago, generar la preferencia y devolver el link de redirección
@@ -848,9 +870,11 @@ export class OrderController {
       });
 
       // Transition to AWAITING_APPROVAL and trigger notifications
-      const finalOrder = await this.updateOrderStatusUseCase.execute(
-        id,
-        "AWAITING_APPROVAL" as any
+      const finalOrder = await WebhookService.suppressOrderNotifications(() =>
+        this.updateOrderStatusUseCase.execute(
+          id,
+          "AWAITING_APPROVAL" as any
+        ),
       );
 
       WebhookService.dispatchBackground({
@@ -902,9 +926,11 @@ export class OrderController {
       }
 
       // Transition back to RETENTION and trigger notifications
-      const updatedOrder = await this.updateOrderStatusUseCase.execute(
-        id,
-        "RETENTION" as any
+      const updatedOrder = await WebhookService.suppressOrderNotifications(() =>
+        this.updateOrderStatusUseCase.execute(
+          id,
+          "RETENTION" as any
+        ),
       );
 
       // Create extra custom notification to confirm approval
@@ -979,9 +1005,11 @@ export class OrderController {
       }
 
       // Transition to CANCELLED and trigger notifications
-      const updatedOrder = await this.updateOrderStatusUseCase.execute(
-        id,
-        "CANCELLED" as any
+      const updatedOrder = await WebhookService.suppressOrderNotifications(() =>
+        this.updateOrderStatusUseCase.execute(
+          id,
+          "CANCELLED" as any
+        ),
       );
 
       // Create extra custom notification to confirm rejection

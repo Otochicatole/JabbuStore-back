@@ -71,7 +71,9 @@ export async function checkExpiredOperations(
 
     for (const order of expiredOrders) {
       try {
-        await updateOrderStatusUseCase.execute(order.id, OrderStatus.CANCELLED);
+        const rejectedOrder = await WebhookService.suppressOrderNotifications(() =>
+          updateOrderStatusUseCase.execute(order.id, OrderStatus.CANCELLED),
+        );
 
         const existingMeta =
           order.metadata &&
@@ -91,17 +93,29 @@ export async function checkExpiredOperations(
           },
         });
 
+        const isRaffle = Boolean(existingMeta.raffleId);
+        const isSell = (rejectedOrder as any)?.type === OrderType.SELL;
+        const orderTypeLabel = isRaffle ? "RIFA" : isSell ? OrderType.SELL : OrderType.BUY;
+        const adminPath = isRaffle
+          ? `/admin/panel/raffle-purchases/${String(existingMeta.raffleId)}/${order.id}`
+          : isSell
+            ? `/admin/panel/orders/listing?id=${order.id}`
+            : `/admin/panel/orders/purchase?id=${order.id}`;
+
         rejectedOrders += 1;
         WebhookService.dispatchBackground({
           event: "order.auto_rejected",
-          summary: `La orden \`#${order.id.slice(0, 8)}\` fue rechazada automáticamente tras superar **${days} día(s)**.`,
+          summary: `La orden \`#${order.id.slice(0, 8)}\` (${orderTypeLabel}) fue rechazada automáticamente tras superar **${days} día(s)**.`,
           fields: [
             { name: "Orden", value: `#${order.id.slice(0, 8)}`, inline: true },
+            { name: "Tipo", value: orderTypeLabel, inline: true },
             { name: "Plazo", value: `${days} día(s)`, inline: true },
           ],
-          adminPath: `/admin/panel/orders/purchase?id=${order.id}`,
+          adminPath,
           data: {
             id: order.id,
+            type: (rejectedOrder as any)?.type || OrderType.BUY,
+            isRaffle,
             days,
             autoRejectedAt: nowDate.toISOString(),
           },

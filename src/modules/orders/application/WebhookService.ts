@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import crypto from "node:crypto";
 import { prisma } from "../../../shared/infrastructure/PrismaClient";
 import { Order } from "../domain/Order";
@@ -508,7 +509,7 @@ export const WEBHOOK_EVENT_CATALOG: WebhookEventDefinition[] = [
     key: "ticket.message_added",
     category: "tickets",
     title: "Nuevo Mensaje en Ticket",
-    description: "El cliente (o soporte) envió un nuevo mensaje dentro de un ticket.",
+    description: "Un cliente envió un nuevo mensaje dentro de un ticket.",
     color: 0x3b82f6,
     adminPath: "/admin/panel/tickets",
     sampleSummary: "**Otochi** escribió en `#demo-tkt-91`: *“Ya subí el comprobante, ¿me confirman?”*",
@@ -553,6 +554,7 @@ const EVENT_DEFINITION_MAP = new Map<WebhookEventKey, WebhookEventDefinition>(
 const MAX_DELIVERY_LOGS = 35;
 const REQUEST_TIMEOUT_MS = 12_000;
 const deliveryLogs: WebhookDeliveryLog[] = [];
+const orderNotificationSuppressionStorage = new AsyncLocalStorage<boolean>();
 
 function recordDeliveryLog(entry: WebhookDeliveryLog) {
   deliveryLogs.unshift(entry);
@@ -611,7 +613,7 @@ function formatPayloadForTarget(
           url: fullUrl,
           color: def?.color ?? 0xd946ef,
           fields: (input.fields || []).slice(0, 12).map((f) => ({
-            name: String(f.name).slice(0, 256),
+            name: String(f.name || "-").slice(0, 256),
             value: String(f.value || "-").slice(0, 1024),
             inline: f.inline ?? true,
           })),
@@ -844,6 +846,14 @@ export class WebhookService {
   }
 
   /**
+   * Runs an async operation while suppressing automatic `sendOrderNotification`
+   * webhooks (used when a caller emits a more specific webhook event instead).
+   */
+  static suppressOrderNotifications<T>(fn: () => Promise<T>): Promise<T> {
+    return orderNotificationSuppressionStorage.run(true, fn);
+  }
+
+  /**
    * Sends an order lifecycle webhook notification in the background.
    */
   static async sendOrderNotification(
@@ -851,6 +861,10 @@ export class WebhookService {
     legacyEvent: "order.created" | "order.status_updated",
     extra?: { userName?: string },
   ) {
+    if (orderNotificationSuppressionStorage.getStore() === true) {
+      return;
+    }
+
     try {
       const metadata =
         (order as any)?.metadata &&
