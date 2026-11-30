@@ -20,6 +20,35 @@ export interface AnalyticsSeriesPoint {
   ordersCount: number;
 }
 
+export interface ProfitSourceBreakdown {
+  source: "resell_youpin" | "bot_stock" | "user_listings" | "raffles";
+  ordersCount: number;
+  itemsCount: number;
+  declaredItemsCount: number;
+  revenueUsd: number;
+  costUsd: number;
+  profitUsd: number;
+  marginPercent: number;
+  profitSharePercent: number;
+}
+
+export interface PaymentMethodBreakdown {
+  method: string;
+  ordersCount: number;
+  revenueUsd: number;
+  revenueSharePercent: number;
+}
+
+export interface TopProfitableItem {
+  name: string;
+  unitsSold: number;
+  declaredUnits: number;
+  revenueUsd: number;
+  costUsd: number;
+  profitUsd: number;
+  marginPercent: number;
+}
+
 export interface UndeclaredOrderSummary {
   orderId: string;
   createdAt: string;
@@ -59,6 +88,9 @@ export interface SalesAnalyticsResponse {
     overallMarginPercent: number;
     averageOrderValueUsd: number;
   };
+  profitBreakdown: ProfitSourceBreakdown[];
+  paymentMethodBreakdown: PaymentMethodBreakdown[];
+  topProfitableItems: TopProfitableItem[];
   series: AnalyticsSeriesPoint[];
   undeclaredOrders: UndeclaredOrderSummary[];
 }
@@ -75,6 +107,26 @@ function roundMoney(value: number): number {
 
 function pad2(n: number): string {
   return String(n).padStart(2, "0");
+}
+
+function resolveSkinItemSource(item: {
+  provider?: string | null;
+  assetId?: string | null;
+}): "resell_youpin" | "bot_stock" | "user_listings" {
+  const provider = (item.provider || "").toLowerCase();
+  const assetId = item.assetId || "";
+  if (
+    provider === "youpin" ||
+    assetId.startsWith("market-") ||
+    assetId.startsWith("youpin-") ||
+    assetId.startsWith("resell-")
+  ) {
+    return "resell_youpin";
+  }
+  if (provider === "user") {
+    return "user_listings";
+  }
+  return "bot_stock";
 }
 
 function parseDateParts(input?: string): { year: number; month: number; day: number } {
@@ -301,6 +353,48 @@ export class OrderAnalyticsService {
 
     const buckets = buildInitialBuckets(start, end, granularity);
 
+    type SourceKey = ProfitSourceBreakdown["source"];
+    const sourceStats = new Map<
+      SourceKey,
+      {
+        orderIds: Set<string>;
+        itemsCount: number;
+        declaredItemsCount: number;
+        revenueUsd: number;
+        declaredRevenueUsd: number;
+        costUsd: number;
+      }
+    >();
+
+    const ensureSource = (source: SourceKey) => {
+      let entry = sourceStats.get(source);
+      if (!entry) {
+        entry = {
+          orderIds: new Set<string>(),
+          itemsCount: 0,
+          declaredItemsCount: 0,
+          revenueUsd: 0,
+          declaredRevenueUsd: 0,
+          costUsd: 0,
+        };
+        sourceStats.set(source, entry);
+      }
+      return entry;
+    };
+
+    const paymentStats = new Map<string, { ordersCount: number; revenueUsd: number }>();
+    const itemStats = new Map<
+      string,
+      {
+        name: string;
+        unitsSold: number;
+        declaredUnits: number;
+        revenueUsd: number;
+        declaredRevenueUsd: number;
+        costUsd: number;
+      }
+    >();
+
     let skinOrdersCount = 0;
     let raffleOrdersCount = 0;
     let totalItemsSoldCount = 0;
@@ -323,12 +417,26 @@ export class OrderAnalyticsService {
       const orderRevenue = roundMoney(order.totalPrice || 0);
       totalRevenueUsd += orderRevenue;
 
+      const methodKey = (order.paymentMethod || "other").toLowerCase();
+      const methodEntry = paymentStats.get(methodKey) || { ordersCount: 0, revenueUsd: 0 };
+      methodEntry.ordersCount += 1;
+      methodEntry.revenueUsd += orderRevenue;
+      paymentStats.set(methodKey, methodEntry);
+
       const bucketKey = getBucketKey(new Date(order.createdAt), granularity);
       const bucket = buckets.get(bucketKey);
 
       if (isRaffle) {
         raffleOrdersCount += 1;
         raffleRevenueUsd += orderRevenue;
+
+        const raffleSource = ensureSource("raffles");
+        raffleSource.orderIds.add(order.id);
+        raffleSource.itemsCount += order.items.length;
+        raffleSource.declaredItemsCount += order.items.length;
+        raffleSource.revenueUsd += orderRevenue;
+        raffleSource.declaredRevenueUsd += orderRevenue;
+
         if (bucket) {
           bucket.revenueUsd = roundMoney(bucket.revenueUsd + orderRevenue);
           bucket.profitUsd = roundMoney(bucket.profitUsd + orderRevenue);
@@ -346,16 +454,43 @@ export class OrderAnalyticsService {
 
       for (const item of order.items) {
         totalItemsSoldCount += 1;
+        const src = resolveSkinItemSource(item);
+        const srcEntry = ensureSource(src);
+        srcEntry.orderIds.add(order.id);
+        srcEntry.itemsCount += 1;
+        srcEntry.revenueUsd += item.price;
+
+        const itemEntry = itemStats.get(item.name) || {
+          name: item.name,
+          unitsSold: 0,
+          declaredUnits: 0,
+          revenueUsd: 0,
+          declaredRevenueUsd: 0,
+          costUsd: 0,
+        };
+        itemEntry.unitsSold += 1;
+        itemEntry.revenueUsd += item.price;
+
         if (item.costPrice !== null && item.costPrice !== undefined) {
           declaredItemsCount += 1;
           declaredRevenueUsd += item.price;
           declaredCostUsd += item.costPrice;
           orderDeclaredRevenue += item.price;
           orderDeclaredCost += item.costPrice;
+
+          srcEntry.declaredItemsCount += 1;
+          srcEntry.declaredRevenueUsd += item.price;
+          srcEntry.costUsd += item.costPrice;
+
+          itemEntry.declaredUnits += 1;
+          itemEntry.declaredRevenueUsd += item.price;
+          itemEntry.costUsd += item.costPrice;
         } else {
           undeclaredItemsCount += 1;
           undeclaredNames.push(item.name);
         }
+
+        itemStats.set(item.name, itemEntry);
       }
 
       if (bucket) {
@@ -405,6 +540,70 @@ export class OrderAnalyticsService {
     const averageOrderValueUsd =
       totalOrdersCount > 0 ? roundMoney(roundedTotalRevenue / totalOrdersCount) : 0;
 
+    const positiveTotalProfit = Array.from(sourceStats.values()).reduce((sum, entry) => {
+      const profit = roundMoney(entry.declaredRevenueUsd - entry.costUsd);
+      return profit > 0 ? sum + profit : sum;
+    }, 0);
+
+    const profitBreakdown: ProfitSourceBreakdown[] = Array.from(sourceStats.entries())
+      .map(([source, entry]) => {
+        const rev = roundMoney(entry.revenueUsd);
+        const declRev = roundMoney(entry.declaredRevenueUsd);
+        const cost = roundMoney(entry.costUsd);
+        const profit = roundMoney(declRev - cost);
+        const marginPercent = declRev > 0 ? roundMoney((profit / declRev) * 100) : 0;
+        const profitSharePercent =
+          positiveTotalProfit > 0 && profit > 0
+            ? roundMoney((profit / positiveTotalProfit) * 100)
+            : 0;
+
+        return {
+          source,
+          ordersCount: entry.orderIds.size,
+          itemsCount: entry.itemsCount,
+          declaredItemsCount: entry.declaredItemsCount,
+          revenueUsd: rev,
+          costUsd: cost,
+          profitUsd: profit,
+          marginPercent,
+          profitSharePercent,
+        };
+      })
+      .sort((a, b) => b.profitUsd - a.profitUsd);
+
+    const paymentMethodBreakdown: PaymentMethodBreakdown[] = Array.from(paymentStats.entries())
+      .map(([method, entry]) => ({
+        method,
+        ordersCount: entry.ordersCount,
+        revenueUsd: roundMoney(entry.revenueUsd),
+        revenueSharePercent:
+          roundedTotalRevenue > 0
+            ? roundMoney((entry.revenueUsd / roundedTotalRevenue) * 100)
+            : 0,
+      }))
+      .sort((a, b) => b.revenueUsd - a.revenueUsd);
+
+    const topProfitableItems: TopProfitableItem[] = Array.from(itemStats.values())
+      .map((entry) => {
+        const rev = roundMoney(entry.revenueUsd);
+        const declRev = roundMoney(entry.declaredRevenueUsd);
+        const cost = roundMoney(entry.costUsd);
+        const profit = roundMoney(declRev - cost);
+        const marginPercent = declRev > 0 ? roundMoney((profit / declRev) * 100) : 0;
+
+        return {
+          name: entry.name,
+          unitsSold: entry.unitsSold,
+          declaredUnits: entry.declaredUnits,
+          revenueUsd: rev,
+          costUsd: cost,
+          profitUsd: profit,
+          marginPercent,
+        };
+      })
+      .sort((a, b) => b.profitUsd - a.profitUsd || b.revenueUsd - a.revenueUsd)
+      .slice(0, 6);
+
     return {
       period,
       granularity,
@@ -431,6 +630,9 @@ export class OrderAnalyticsService {
         overallMarginPercent,
         averageOrderValueUsd,
       },
+      profitBreakdown,
+      paymentMethodBreakdown,
+      topProfitableItems,
       series: Array.from(buckets.values()),
       undeclaredOrders,
     };

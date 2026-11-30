@@ -124,6 +124,21 @@ describe("OrderAnalyticsService", () => {
       totalItemsCount: 1,
       undeclaredItemNames: ["Glock-18 | Fade"],
     });
+
+    expect(result.profitBreakdown).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          source: "bot_stock",
+          profitUsd: 30,
+          profitSharePercent: 60,
+        }),
+        expect.objectContaining({
+          source: "raffles",
+          profitUsd: 20,
+          profitSharePercent: 40,
+        }),
+      ]),
+    );
   });
 
   it("resolves day, year, and custom date ranges with appropriate granularity", () => {
