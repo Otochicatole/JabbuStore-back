@@ -155,6 +155,7 @@ model OrderItem {
   assetId   String
   name      String
   price     Float
+  costPrice Float?
   iconUrl   String?
   rarity    String?
   exterior  String?

@@ -122,8 +122,14 @@ router.post("/:id/reject-requote", authMiddleware, (req, res) =>
 );
 
 // Admin Routes
+router.get("/analytics", authMiddleware, adminOnly, (req, res) =>
+  orderController.getAnalytics(req, res),
+);
 router.get("/all", authMiddleware, adminOnly, (req, res) =>
   orderController.getAllOrders(req, res),
+);
+router.patch("/:id/items/:itemId/cost", authMiddleware, adminOnly, (req, res) =>
+  orderController.updateOrderItemCost(req, res),
 );
 router.patch("/:id/status", authMiddleware, adminOnly, (req, res) =>
   orderController.updateStatus(req, res),

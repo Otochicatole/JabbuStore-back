@@ -39,6 +39,10 @@ import {
   type PaymentQuoteSnapshot,
 } from "../../payment-quotes/domain/PaymentQuote";
 import { YoupinAssetValidator } from "../../market/application/YoupinAssetValidator";
+import {
+  OrderAnalyticsService,
+  type AnalyticsPeriod,
+} from "../application/OrderAnalyticsService";
 
 const SELL_PRICE_MISMATCH_TOLERANCE = 0.01;
 const PAYMENT_AMOUNT_TOLERANCE = 0.01;
@@ -1869,6 +1873,57 @@ export class OrderController {
     } catch (err: any) {
       console.error("[validateCart] Error:", err);
       return res.status(500).json({ error: err.message || "Error validating cart" });
+    }
+  }
+
+  // Admin only: Sales & Profit Analytics
+  async getAnalytics(req: Request, res: Response) {
+    try {
+      const rawPeriod = String(req.query.period || "month").toLowerCase();
+      const period: AnalyticsPeriod =
+        rawPeriod === "day" || rawPeriod === "month" || rawPeriod === "year" || rawPeriod === "custom"
+          ? rawPeriod
+          : "month";
+
+      const analytics = await OrderAnalyticsService.getSalesAnalytics({
+        period,
+        date: typeof req.query.date === "string" ? req.query.date : undefined,
+        from: typeof req.query.from === "string" ? req.query.from : undefined,
+        to: typeof req.query.to === "string" ? req.query.to : undefined,
+      });
+
+      return res.json(analytics);
+    } catch (err: any) {
+      console.error("[Orders] Error loading analytics:", err);
+      return res.status(500).json({ error: err.message || "Error loading analytics" });
+    }
+  }
+
+  // Admin only: Declare purchase cost for an OrderItem
+  async updateOrderItemCost(req: Request, res: Response) {
+    try {
+      const orderId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+      const itemId = Array.isArray(req.params.itemId) ? req.params.itemId[0] : req.params.itemId;
+      const { costPrice } = req.body;
+
+      if (!orderId || !itemId) {
+        return res.status(400).json({ error: "orderId and itemId are required" });
+      }
+
+      if (costPrice !== null && typeof costPrice !== "number") {
+        return res.status(400).json({ error: "costPrice must be a number or null" });
+      }
+
+      const updatedItem = await OrderAnalyticsService.updateOrderItemCost(
+        orderId,
+        itemId,
+        costPrice,
+      );
+
+      return res.json(updatedItem);
+    } catch (err: any) {
+      console.error("[Orders] Error updating order item cost:", err);
+      return res.status(400).json({ error: err.message || "Error updating order item cost" });
     }
   }
 }
