@@ -197,6 +197,7 @@ model TicketMessage {
   senderAdmin     Admin?           @relation("AdminTicketMessages", fields: [senderAdminId], references: [id], onDelete: SetNull)
   clientMessageId String
   body            String
+  attachments     Json?
   createdAt       DateTime         @default(now())
 
   @@unique([ticketId, clientMessageId])

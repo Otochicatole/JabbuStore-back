@@ -175,7 +175,7 @@ export async function emitNewTicketMessage(
       ? ticket.user.name || 'Steam User'
       : 'Soporte JabbuStore',
     senderAvatar: actor.role === 'USER' ? ticket.user.avatar : null,
-    preview: message.body.slice(0, 160),
+    preview: message.body.trim().slice(0, 160) || '📷 Imagen adjunta',
     createdAt: message.createdAt,
   });
 }

@@ -3,6 +3,10 @@ import { randomUUID } from 'node:crypto';
 import { PrismaNotificationRepository } from '../../notifications/infrastructure/PrismaNotificationRepository';
 import { CreateOrUpdateNotificationUseCase } from '../../notifications/application/NotificationUseCases';
 import { WebhookService } from '../../orders/application/WebhookService';
+import {
+  toPublicAttachmentDto,
+  type TicketAttachmentMetadata,
+} from '../infrastructure/TicketAttachmentStorage';
 
 export interface TicketActor {
   id: string;
@@ -11,7 +15,22 @@ export interface TicketActor {
 
 const isAdmin = (actor: TicketActor) => actor.role === 'ADMIN' || actor.role === 'SUPER_ADMIN';
 
+function parseStoredAttachments(raw: unknown): TicketAttachmentMetadata[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(
+    (item): item is TicketAttachmentMetadata =>
+      Boolean(
+        item &&
+          typeof item === 'object' &&
+          typeof (item as any).id === 'string' &&
+          typeof (item as any).storageKey === 'string' &&
+          typeof (item as any).mimeType === 'string',
+      ),
+  );
+}
+
 function messageDto(message: any) {
+  const attachments = parseStoredAttachments(message.attachments).map(toPublicAttachmentDto);
   return {
     id: message.id,
     ticketId: message.ticketId,
@@ -20,6 +39,7 @@ function messageDto(message: any) {
     senderAdminId: message.senderAdminId,
     clientMessageId: message.clientMessageId,
     body: message.body,
+    attachments,
     createdAt: message.createdAt,
   };
 }
@@ -258,8 +278,19 @@ export class TicketService {
 
   static async sendMessage(
     actor: TicketActor,
-    input: { ticketId: string; clientMessageId: string; body: string },
+    input: {
+      ticketId: string;
+      clientMessageId: string;
+      body: string;
+      attachments?: TicketAttachmentMetadata[] | undefined;
+    },
   ) {
+    const cleanBody = (input.body || '').trim();
+    const attachments = input.attachments ?? [];
+    if (!cleanBody && attachments.length === 0) {
+      throw new Error('INVALID_MESSAGE');
+    }
+
     const ticket = await this.assertAccess(input.ticketId, actor);
     if (ticket.status === 'CLOSED') throw new Error('TICKET_CLOSED');
 
@@ -281,7 +312,8 @@ export class TicketService {
           senderAdminId: isAdmin(actor) ? actor.id : null,
           senderUserId: isAdmin(actor) ? null : actor.id,
           clientMessageId: input.clientMessageId,
-          body: input.body,
+          body: cleanBody,
+          ...(attachments.length > 0 ? { attachments: attachments as any } : {}),
         },
       });
       await tx.orderTicket.update({
@@ -294,6 +326,10 @@ export class TicketService {
       return created;
     });
 
+    const previewText =
+      cleanBody.slice(0, 160) ||
+      (attachments.length > 1 ? `📷 ${attachments.length} imágenes adjuntas` : '📷 Imagen adjunta');
+
     // Crear notificación para el receptor del mensaje
     try {
       const notificationRepo = new PrismaNotificationRepository();
@@ -305,7 +341,7 @@ export class TicketService {
           userId: ticket.userId,
           adminId: null,
           title: 'notifications.ticketAlert',
-          content: input.body.slice(0, 160),
+          content: previewText,
           type: 'TICKET_MESSAGE',
           link: `/tickets?ticket=${ticket.id}`,
         });
@@ -324,7 +360,7 @@ export class TicketService {
             key: 'notifications.newTicketMessage.content',
             params: {
               senderName,
-              message: input.body.slice(0, 160),
+              message: previewText,
             },
           }),
           type: 'TICKET_MESSAGE',
@@ -333,10 +369,13 @@ export class TicketService {
 
         WebhookService.dispatchBackground({
           event: 'ticket.message_added',
-          summary: `**${senderName}** envió un mensaje en el ticket \`#${ticket.id.slice(0, 8)}\`: *${input.body.slice(0, 140)}*`,
+          summary: `**${senderName}** envió un mensaje en el ticket \`#${ticket.id.slice(0, 8)}\`: *${previewText}*`,
           fields: [
             { name: 'Ticket', value: `#${ticket.id.slice(0, 8)}`, inline: true },
             { name: 'Remitente', value: senderName, inline: true },
+            ...(attachments.length > 0
+              ? [{ name: 'Adjuntos', value: `${attachments.length} imagen(es)`, inline: true }]
+              : []),
           ],
           adminPath: `/admin/panel/tickets?ticket=${ticket.id}`,
           data: {
@@ -344,7 +383,8 @@ export class TicketService {
             senderId: actor.id,
             senderName,
             senderRole: actor.role,
-            preview: input.body.slice(0, 200),
+            preview: previewText,
+            attachmentsCount: attachments.length,
           },
         });
       }
@@ -353,6 +393,26 @@ export class TicketService {
     }
 
     return messageDto(message);
+  }
+
+  static async getAttachment(
+    ticketId: string,
+    attachmentId: string,
+    actor: TicketActor,
+  ): Promise<TicketAttachmentMetadata> {
+    await this.assertAccess(ticketId, actor);
+    const messages = await prisma.ticketMessage.findMany({
+      where: { ticketId },
+      select: { attachments: true },
+    });
+
+    for (const msg of messages) {
+      const list = parseStoredAttachments(msg.attachments);
+      const found = list.find((att) => att.id === attachmentId);
+      if (found) return found;
+    }
+
+    throw new Error('ATTACHMENT_NOT_FOUND');
   }
 
   static async setStatus(ticketId: string, adminId: string, status: 'OPEN' | 'CLOSED') {

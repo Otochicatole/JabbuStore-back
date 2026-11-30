@@ -79,8 +79,19 @@ export const superAdminOnly = requireRole(['SUPER_ADMIN']);
 export const ticketUserAuth = cookieAuth('auth_token', ['USER']);
 export const ticketAdminAuth = cookieAuth('admin_token', ['ADMIN', 'SUPER_ADMIN']);
 export const ticketActorAuth = (req: Request, res: Response, next: NextFunction) => {
-  const actor = String(req.headers['x-ticket-actor'] || 'USER').toUpperCase();
-  return actor === 'ADMIN'
-    ? ticketAdminAuth(req, res, next)
-    : ticketUserAuth(req, res, next);
+  const rawActor = req.headers['x-ticket-actor'] ?? req.query.actor;
+  const actorValue = Array.isArray(rawActor) ? rawActor[0] : rawActor;
+  if (actorValue) {
+    const actor = String(actorValue).toUpperCase();
+    return actor === 'ADMIN'
+      ? ticketAdminAuth(req, res, next)
+      : ticketUserAuth(req, res, next);
+  }
+  const cookieHeader = req.headers.cookie || '';
+  const hasAdminCookie = /(?:^|;\s*)admin_token\s*=/.test(cookieHeader);
+  const hasUserCookie = /(?:^|;\s*)auth_token\s*=/.test(cookieHeader);
+  if (hasAdminCookie && !hasUserCookie) {
+    return ticketAdminAuth(req, res, next);
+  }
+  return ticketUserAuth(req, res, next);
 };
