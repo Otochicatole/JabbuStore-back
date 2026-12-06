@@ -145,15 +145,15 @@ export class EditRaffleUseCase {
       throw new Error("Sorteo no encontrado.");
     }
 
-    if (raffle.status !== "PENDING" && raffle.status !== "ACTIVE") {
+    if (raffle.status !== "PENDING" && raffle.status !== "ACTIVE" && raffle.status !== "PAUSED") {
       if (raffle.status === "CANCELLED") {
         const hasPaidTickets = (raffle.tickets || []).some((t) => t.status === "PAID");
         if (hasPaidTickets) {
-          const restrictedFields: (keyof typeof data)[] = ["ticketPrice", "maxTickets", "drawDate"];
+          const restrictedFields: (keyof typeof data)[] = ["ticketPrice", "maxTickets"];
           const attemptedRestricted = restrictedFields.filter((f) => data[f] !== undefined);
           if (attemptedRestricted.length > 0) {
             throw new Error(
-              "No se puede modificar el precio, máximo de chances ni la fecha de sorteo mientras haya chances vendidas.",
+              "No se puede modificar el precio ni el máximo de chances mientras haya chances vendidas.",
             );
           }
         }
@@ -180,12 +180,12 @@ export class EditRaffleUseCase {
     const hasPaidTickets = (raffle.tickets || []).some((t) => t.status === "PAID");
 
     if (hasPaidTickets) {
-      // Once tickets have been sold, only name, description and status transitions are allowed
-      const restrictedFields: (keyof typeof data)[] = ["ticketPrice", "maxTickets", "drawDate"];
+      // Once tickets have been sold, only name, description, drawDate and status transitions are allowed
+      const restrictedFields: (keyof typeof data)[] = ["ticketPrice", "maxTickets"];
       const attemptedRestricted = restrictedFields.filter((f) => data[f] !== undefined);
       if (attemptedRestricted.length > 0) {
         throw new Error(
-          "No se puede modificar el precio, máximo de chances ni la fecha de sorteo mientras haya chances vendidas."
+          "No se puede modificar el precio ni el máximo de chances mientras haya chances vendidas.",
         );
       }
     }
@@ -416,10 +416,6 @@ export class SetRaffleVisibilityUseCase {
     const raffle = await this.raffleRepository.findById(id);
     if (!raffle) {
       throw new Error("Sorteo no encontrado.");
-    }
-
-    if (raffle.status !== "FINISHED") {
-      throw new Error("Solo se puede ocultar o mostrar sorteos finalizados.");
     }
 
     return this.raffleRepository.update(id, { isPublic });

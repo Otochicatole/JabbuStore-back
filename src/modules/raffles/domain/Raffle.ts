@@ -1,4 +1,4 @@
-export type RaffleStatus = "PENDING" | "ACTIVE" | "FINISHED" | "CANCELLED";
+export type RaffleStatus = "PENDING" | "ACTIVE" | "PAUSED" | "FINISHED" | "CANCELLED";
 
 export interface Raffle {
   id: string;
