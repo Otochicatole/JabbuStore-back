@@ -303,6 +303,16 @@ export class GetListingInspectLinkUseCase {
           maxRateLimitWaitMs: MAX_RATE_LIMIT_WAIT_MS,
           requestTimeoutMs: UPSTREAM_REQUEST_TIMEOUT_MS,
         });
+        queries.push({
+          marketHashName: baseMarketHashName,
+          ...(apiPhase ? { phase: apiPhase } : {}),
+          limit: 10,
+          offset: 0,
+          sort: 'newest',
+          rateLimitPriority: 'normal',
+          maxRateLimitWaitMs: MAX_RATE_LIMIT_WAIT_MS,
+          requestTimeoutMs: UPSTREAM_REQUEST_TIMEOUT_MS,
+        });
       }
 
       for (const query of queries) {
